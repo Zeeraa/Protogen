@@ -33,6 +33,7 @@ import { InitialSetup } from "./initial-setup/InitialSetup";
 import { GamepadManager } from "./gamepadmanager/GamepadManager";
 import { MqttManager } from "./mqtt/MqttManager";
 import { KV_WorkerKey, KV_WorkerUrl } from "./utils/KVDataStorageKeys";
+import { BootAnimationManager } from "./bootanimation/BootAnimationManager";
 
 export const BootMessageColor = "#00FF00";
 export const JwtKeyLength = 64;
@@ -49,6 +50,7 @@ export class Protogen {
   public readonly remoteWorker: ProtogenRemoteWorker;
   public readonly videoPlaybackManager: ProtogenVideoPlaybackManager | null;
   public readonly rgb: RgbManager | null;
+  public readonly bootAnimationManager: BootAnimationManager;
   public readonly networkManager: NetworkManager;
   public readonly eventEmitter: EventEmitter;
   public readonly userManager: UserManager;
@@ -165,6 +167,7 @@ export class Protogen {
     this.webServer = new ProtogenWebServer(this);
     this.flaschenTaschen = new FlaschenTaschen(this);
     this.visor = new ProtogenVisor(this);
+    this.bootAnimationManager = new BootAnimationManager(this);
     if (this.config.systemFeatures.hud) {
       this.hudManager = new HUDManager(this);
     } else {
@@ -196,7 +199,7 @@ export class Protogen {
   public async init() {
     this.networkManager.runConnectivityCheck();
 
-    await this.visor.tryRenderTextFrame("BOOTING...\nInit database", BootMessageColor);
+    await this.bootAnimationManager.drawBootLogMessage("BOOTING...\nInit database");
     await this.database.init();
     const url = await this.database.getData(KV_WorkerUrl) ?? DefaultWorkerUrl;
     this.remoteWorkerUrl = removeTrailingSlash(url);
@@ -205,50 +208,50 @@ export class Protogen {
     const initialSetup = new InitialSetup(this);
     await initialSetup.checkInitialSetup();
 
-    await this.visor.tryRenderTextFrame("BOOTING...\nInit hardware", BootMessageColor);
+    await this.bootAnimationManager.drawBootLogMessage("BOOTING...\nInit hardware");
     await this.hardwareAbstractionLayer.init();
 
     if (this.config.systemFeatures.hud) {
-      await this.visor.tryRenderTextFrame("BOOTING...\nInit HUD", BootMessageColor);
+      await this.bootAnimationManager.drawBootLogMessage("BOOTING...\nInit HUD");
       await this.hudManager?.init();
     }
 
-    await this.visor.tryRenderTextFrame("BOOTING...\nInit auth", BootMessageColor);
+    await this.bootAnimationManager.drawBootLogMessage("BOOTING...\nInit auth");
     await this.userManager.init();
     await this.apiKeyManager.load();
 
-    await this.visor.tryRenderTextFrame("BOOTING...\nInit web server", BootMessageColor);
+    await this.bootAnimationManager.drawBootLogMessage("BOOTING...\nInit web server");
     await this.webServer.init();
 
     if (this.config.systemFeatures.rgb) {
-      await this.visor.tryRenderTextFrame("BOOTING...\nInit RGB", BootMessageColor);
+      await this.bootAnimationManager.drawBootLogMessage("BOOTING...\nInit RGB");
       await this.rgb?.init();
       await this.rgb?.loadScenes();
       await this.rgb?.applyLastScene();
     }
 
     if (this.config.systemFeatures.videoPlayback) {
-      await this.visor.tryRenderTextFrame("BOOTING...\nInit video", BootMessageColor);
+      await this.bootAnimationManager.drawBootLogMessage("BOOTING...\nInit video");
       await this.videoPlaybackManager?.removeDeletedCache();
     }
 
-    await this.visor.tryRenderTextFrame("BOOTING...\nInit VISOR", BootMessageColor);
+    await this.bootAnimationManager.drawBootLogMessage("BOOTING...\nInit VISOR");
     await this.visor.loadActiveRendererFromDatabase();
     await this.visor.init();
 
     if (this.config.systemFeatures.boopSensor) {
-      await this.visor.tryRenderTextFrame("BOOTING...\nInit sensors", BootMessageColor);
+      await this.bootAnimationManager.drawBootLogMessage("BOOTING...\nInit sensors");
       await this.boopSensorManager?.init();
     }
 
-    await this.visor.tryRenderTextFrame("BOOTING...\nInit apps", BootMessageColor);
+    await this.bootAnimationManager.drawBootLogMessage("BOOTING...\nInit apps");
     await this.appManager.registerApp(new PaintApp(this.appManager));
 
-    await this.visor.tryRenderTextFrame("BOOTING...\nInit MQTT", BootMessageColor);
+    await this.bootAnimationManager.drawBootLogMessage("BOOTING...\nInit MQTT");
     await this.mqttManager.init();
     await this.gamepadManager.init();
 
-    await this.visor.tryRenderTextFrame("BOOTING...\nInit audio\nvisualizer", BootMessageColor);
+    await this.bootAnimationManager.drawBootLogMessage("BOOTING...\nInit audio\nvisualizer");
     await this.audioVisualiser.init();
 
     process.on('SIGINT', () => this.gracefulShutdown());
@@ -266,7 +269,7 @@ export class Protogen {
       });
     });
 
-    await this.visor.tryRenderTextFrame("Protogen OS\nReady!\nv" + this.versionNumber, BootMessageColor);
+    await this.visor.tryRenderTextFrame("Protogen OS\nReady!\nv" + this.versionNumber);
     await sleep(1000); // Show ready message for 1000ms before starting visor render loop
     this.visor.beginMainLoop();
     this.logger.info("Protogen", "Protogen::init() finished");
@@ -310,5 +313,9 @@ export class Protogen {
 
     this.logger.info("Protogen", "Graceful shutdown complete. Exiting process.");
     process.exit(0);
+  }
+
+  public get dataDirectory() {
+    return this.config.dataDirectory;
   }
 }
