@@ -63,7 +63,7 @@ export class BootAnimationManager {
     }
 
     if (!this.settings.playVideo && !force) {
-      return false; // Turned of or no animation set
+      return false; // Turned off or no animation set
     }
 
     if (!existsSync(this.bootAnimationFile)) {
