@@ -104,6 +104,14 @@ export class BackupRouter extends AbstractRouter {
         await cp(this.protogen.imageDirectory, imageDirectory, { recursive: true });
         await cp(this.protogen.videoDirectory, videoDirectory, { recursive: true });
 
+        if (existsSync(this.protogen.bootAnimationManager.configFilePath)) {
+          await cp(this.protogen.bootAnimationManager.configFilePath, resolve(tempDirectory, "boot_animation.json"));
+        }
+
+        if (existsSync(this.protogen.bootAnimationManager.bootAnimationFile)) {
+          await cp(this.protogen.bootAnimationManager.bootAnimationFile, resolve(tempDirectory, "boot_animation.mp4"));
+        }
+
         // Export database
         {
           const kvDataStoreRepo = this.protogen.database.dataSource.getRepository(KVDataStoreEntry);
@@ -1321,6 +1329,16 @@ export class BackupRouter extends AbstractRouter {
             this.protogen.logger.info("Backup", "Importing videos");
             rimrafSync(this.protogen.videoDirectory);
             await cp(videoSource, this.protogen.videoDirectory, { recursive: true });
+          }
+
+          const bootAnimationSettings = resolve(extractDir, "boot_animation.json");
+          if (existsSync(bootAnimationSettings)) {
+            await cp(bootAnimationSettings, this.protogen.bootAnimationManager.configFilePath);
+          }
+
+          const bootAnimationVideo = resolve(extractDir, "boot_animation.mp4");
+          if (existsSync(bootAnimationVideo)) {
+            await cp(bootAnimationVideo, this.protogen.bootAnimationManager.bootAnimationFile);
           }
 
           this.protogen.logger.info("Backup", "Import completed successfully");

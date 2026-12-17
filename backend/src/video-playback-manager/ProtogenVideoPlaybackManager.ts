@@ -72,7 +72,7 @@ export class ProtogenVideoPlaybackManager {
               const urlHash = generateSHA256(this._monitoredJob!.videoUrl);
               const jobId = this._monitoredJob!.jobId;
 
-              const settingsHash = this.generateSettingsHash(this._monitoredJob!.mirrorVideo, this._monitoredJob!.flipVideo);
+              const settingsHash = generateVideoSettingsHash(this._monitoredJob!.mirrorVideo, this._monitoredJob!.flipVideo);
               this._monitoredJob = null;
               if (hash == null) {
                 throw new Error("Video hash was null after success");
@@ -142,9 +142,19 @@ export class ProtogenVideoPlaybackManager {
     return true;
   }
 
+  public async playFromFile(path: string): Promise<boolean> {
+    const fullPath = resolve(path);
+    if (!existsSync(fullPath)) {
+      return false;
+    }
+    await this.killAndAwait();
+    this.startPlayback(fullPath);
+    return true;
+  }
+
   async playVideoCached(url: string, mirror: boolean, flip: boolean): Promise<VideoDownloadJob> {
     const urlHash = generateSHA256(url);
-    const settingsHash = this.generateSettingsHash(mirror, flip);
+    const settingsHash = generateVideoSettingsHash(mirror, flip);
     const repo = this.protogen.database.dataSource.getRepository(VideoCache);
     const entry = await repo.findOne({
       where: {
@@ -169,6 +179,11 @@ export class ProtogenVideoPlaybackManager {
     } else {
       return await this.playVideo(url, mirror, flip);
     }
+  }
+
+  public getFullPathFromHash(hash: string) {
+    const hashPart = hash.split(".")[0]; // Just in case someone passes hash with extension
+    return resolve(this.protogen.videoDirectory + "/" + hashPart.substring(0, 2) + "/" + hashPart + ".mp4");
   }
 
   async removeDeletedCache() {
@@ -266,11 +281,6 @@ export class ProtogenVideoPlaybackManager {
     return job;
   }
 
-  generateSettingsHash(mirror: boolean, flip: boolean): string {
-    const settingsString = "mirror=" + String(mirror) + ",flip=" + String(flip);
-    return generateSHA256(settingsString);
-  }
-
   public get status() {
     return this._status;
   }
@@ -282,4 +292,9 @@ export class ProtogenVideoPlaybackManager {
   public get vlcProcess() {
     return this._vlcProcess;
   }
+}
+
+export function generateVideoSettingsHash(mirror: boolean, flip: boolean): string {
+  const settingsString = "mirror=" + String(mirror) + ",flip=" + String(flip);
+  return generateSHA256(settingsString);
 }

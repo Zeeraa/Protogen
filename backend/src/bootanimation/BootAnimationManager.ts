@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "fs";
+import { existsSync, readFileSync, writeFileSync } from "fs";
 import { Protogen } from "../Protogen";
 
 /**
@@ -12,30 +12,28 @@ export class BootAnimationManager {
   constructor(protogen: Protogen) {
     this.protogen = protogen;
     this.settings = {
-      overrideVolume: null,
       playVideo: false,
       showBootLog: true,
       bootLogColor: "#00FF00",
     }
-    this.load();
+    this.loadSettings();
   }
 
   public get configFilePath() {
     return this.protogen.dataDirectory + "/boot_animation.json";
   }
 
-  public load() {
+  public get bootAnimationFile() {
+    return this.protogen.dataDirectory + "/boot_animation.mp4";
+  }
 
+  public loadSettings() {
     try {
       const content = readFileSync(this.configFilePath).toString();
       const parsed = JSON.parse(content) as BootAnimationSettings;
 
       if (parsed.bootLogColor != undefined) {
         this.settings.bootLogColor = parsed.bootLogColor;
-      }
-
-      if (parsed.overrideVolume !== undefined) {
-        this.settings.overrideVolume = parsed.overrideVolume;
       }
 
       if (parsed.playVideo !== undefined) {
@@ -50,8 +48,30 @@ export class BootAnimationManager {
     }
   }
 
-  public save() {
+  public saveSettings() {
     writeFileSync(this.configFilePath, JSON.stringify(this.settings, null, 4))
+  }
+
+  /**
+   * Tries to start playback of the boot animation if its enabled
+   * @param force Ignores the option for turning off boot animations
+   * @returns true if playback started
+   */
+  public async playBootAnimation(force = false) {
+    if (this.protogen.videoPlaybackManager == null) {
+      return false; // Can not play animation without video playback manager
+    }
+
+    if (!this.settings.playVideo && !force) {
+      return false; // Turned of or no animation set
+    }
+
+    if (!existsSync(this.bootAnimationFile)) {
+      return false;
+    }
+
+    await this.protogen.videoPlaybackManager.playFromFile(this.bootAnimationFile);
+    return true;
   }
 
   public async drawBootLogMessage(message: string) {
@@ -66,5 +86,4 @@ interface BootAnimationSettings {
   showBootLog: boolean;
   bootLogColor: string;
   playVideo: boolean;
-  overrideVolume: number | null;
 }

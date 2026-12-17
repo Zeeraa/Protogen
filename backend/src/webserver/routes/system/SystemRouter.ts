@@ -7,6 +7,12 @@ import { KV_Clock24HourFormat, KV_ClockDateColor, KV_ClockShowDate, KV_ClockShow
 import { decodeRGB, encodeRGBObject, removeTrailingSlash } from "../../../utils/Utils";
 import { ClockRenderer, ClockRendererId } from "../../../visor/rendering/renderers/special/ClockRenderer";
 import { DefaultWorkerUrl } from "../../../Protogen";
+import { SavedVideo } from "../../../database/models/video-player/SavedVideos.model";
+import { Equal } from "typeorm";
+import { generateVideoSettingsHash } from "../../../video-playback-manager/ProtogenVideoPlaybackManager";
+import { generateSHA256 } from "../../../utils/Hashing";
+import { VideoCache } from "../../../database/models/video-player/VideoCache.model";
+import { cp, rm } from "fs/promises";
 
 export class SystemRouter extends AbstractRouter {
   constructor(webServer: ProtogenWebServer) {
@@ -129,6 +135,7 @@ export class SystemRouter extends AbstractRouter {
           hudEnabled: this.protogen.hudManager && this.protogen.hudManager.enableHud,
           swaggerEnabled: swaggerEnabled,
           backendVersion: this.protogen.versionNumber,
+          bootAnimationSettings: this.protogen.bootAnimationManager.settings,
         });
       } catch (err) {
         return this.handleError(err, req, res);
@@ -164,7 +171,7 @@ export class SystemRouter extends AbstractRouter {
       #swagger.responses[200] = { description: "Ok" }
       #swagger.responses[500] = { description: "An error occured while executing command" }
       #swagger.responses[503] = { description: "Process was not launched with WITH_SYSTEMD set to true. Unable to perform restart" }
-      
+
       #swagger.security = [
         {"apiKeyAuth": []},
         {"tokenAuth": []}
@@ -355,7 +362,7 @@ export class SystemRouter extends AbstractRouter {
       #swagger.description = "Update clock renderer settings"
       #swagger.responses[200] = { description: "Ok" }
       #swagger.responses[400] = { description: "Bad request. See response" }
-      #swagger.responses[500] = { description: "An error occured while executing command" }
+      #swagger.responses[500] = { description: "An error occured while saving config" }
 
       #swagger.parameters['body'] = {
         in: 'body',
@@ -497,7 +504,7 @@ export class SystemRouter extends AbstractRouter {
       #swagger.responses[400] = { description: "Bad request. See response" }
       #swagger.responses[403] = { description: "Forbidden. No permission" }
       #swagger.responses[500] = { description: "An error occured while executing command" }
-      
+
       #swagger.parameters['body'] = {
         in: 'body',
         description: 'Update remote worker configuration',
@@ -506,7 +513,7 @@ export class SystemRouter extends AbstractRouter {
           key: "api key here"
         }
       }
-      
+
       #swagger.security = [
         {"apiKeyAuth": []},
         {"tokenAuth": []}
@@ -551,8 +558,199 @@ export class SystemRouter extends AbstractRouter {
         return this.handleError(err, req, res);
       }
     });
+
+    this.router.get("/boot-animation/settings", async (_, res) => {
+      /*
+      #swagger.path = '/system/boot-animation/settings'
+      #swagger.tags = ['System'],
+      #swagger.description = "Get boot animation settings"
+      #swagger.responses[200] = { description: "Ok" }
+
+      #swagger.security = [
+        {"apiKeyAuth": []},
+        {"tokenAuth": []}
+      ]
+      */
+      res.json(this.protogen.bootAnimationManager.settings);
+    });
+
+    this.router.put("/boot-animation/settings", async (req, res) => {
+      /*
+      #swagger.path = '/system/boot-animation/settings'
+      #swagger.tags = ['System'],
+      #swagger.description = "Get boot animation settings"
+      #swagger.responses[200] = { description: "Ok" }
+      #swagger.responses[400] = { description: "Bad request. See response" }
+      #swagger.responses[500] = { description: "An error occured while saving settings" }
+
+      #swagger.parameters['body'] = {
+        in: 'body',
+        description: 'Update boot animation settings',
+        schema: {
+          showBootLog: true,
+          bootLogColor: "#00FF00",
+          playVideo: true,
+        }
+      }
+
+      #swagger.security = [
+        {"apiKeyAuth": []},
+        {"tokenAuth": []}
+      ]
+      */
+      try {
+        const parsed = BootAnimationSchema.safeParse(req.body);
+        if (!parsed.success) {
+          res.status(400).send({ message: "Bad request: invalid request body", issues: parsed.error.issues });
+          return;
+        }
+        const data = parsed.data;
+
+        this.protogen.bootAnimationManager.settings.bootLogColor = data.bootLogColor;
+        this.protogen.bootAnimationManager.settings.playVideo = data.playVideo;
+        this.protogen.bootAnimationManager.settings.showBootLog = data.showBootLog;
+
+        this.protogen.bootAnimationManager.saveSettings();
+      } catch (err) {
+        this.handleError(err, req, res);
+      }
+    });
+
+    this.router.post("/boot-animation/video/from-saved/:id", async (req, res) => {
+      /*
+      #swagger.path = '/system/boot-animation/video/from-saved/{id}'
+      #swagger.tags = ['System'],
+      #swagger.description = "Get boot animation settings"
+      #swagger.responses[200] = { description: "Ok" }
+      #swagger.responses[400] = { description: "Bad request. See response" }
+      #swagger.responses[404] = { description: "Video not found or not downloaded" }
+      #swagger.responses[500] = { description: "An error occured while saving settings" }
+
+      #swagger.security = [
+        {"apiKeyAuth": []},
+        {"tokenAuth": []}
+      ]
+      */
+      try {
+        const videoId = parseInt(req.params.id);
+        if (isNaN(videoId)) {
+          res.status(400).send({ message: "The provided is in not a valid number" });
+          return;
+        }
+
+        if (this.protogen.videoPlaybackManager == null) {
+          res.status(503).send({ message: "Video playback manager needs to be enabled to fetch video" });
+          return;
+        }
+
+        const videoRepo = this.protogen.database.dataSource.getRepository(SavedVideo);
+        const cacheRepo = this.protogen.database.dataSource.getRepository(VideoCache);
+
+        const video = await videoRepo.findOne({
+          where: {
+            id: Equal(videoId),
+          },
+        });
+
+        if (video == null) {
+          res.status(404).send({ message: "No video found with the provided id", entryFound: false, cacheFound: false });
+          return;
+        }
+
+        if (video.isStream) {
+          //TODO: correct code
+          res.status(404).send({ message: "Can not set a streamed video as boot animation" });
+          return;
+        }
+
+        const urlHash = generateSHA256(video.url);
+        const settingsHash = generateVideoSettingsHash(video.mirrorVideo, video.flipVideo);
+
+        const cacheEntry = await cacheRepo.findOne({
+          where: {
+            urlHash: Equal(urlHash),
+            settingsHash: Equal(settingsHash),
+          },
+        });
+
+        if (cacheEntry == null) {
+          res.status(404).send({ message: "Cache entry not found. Make sure to play the video at least once before trying to set it as boot animation", entryFound: true, cacheFound: false });
+          return;
+        }
+
+        const cachedVideoFile = this.protogen.videoPlaybackManager.getFullPathFromHash(cacheEntry.hash);
+        if (existsSync(cachedVideoFile)) {
+          res.status(404).send({ message: "Cache entry found but the video file is missing. Try playing the video again and it should fix this error", entryFound: true, cacheFound: false });
+          return;
+        }
+
+        await cp(cachedVideoFile, this.protogen.bootAnimationManager.bootAnimationFile);
+      } catch (err) {
+        this.handleError(err, req, res);
+      }
+    });
+
+    this.router.delete("/boot-animation/video", async (req, res) => {
+      /*
+      #swagger.path = '/system/boot-animation/boot-animation/video'
+      #swagger.tags = ['System'],
+      #swagger.description = "Get boot animation settings"
+      #swagger.responses[200] = { description: "Ok" }
+      #swagger.responses[500] = { description: "An error occured" }
+
+      #swagger.security = [
+        {"apiKeyAuth": []},
+        {"tokenAuth": []}
+      ]
+      */
+      try {
+        await rm(this.protogen.bootAnimationManager.bootAnimationFile);
+        res.json({});
+      } catch (err) {
+        this.handleError(err, req, res);
+      }
+    });
+
+    this.router.post("/boot-animation/test", async (req, res) => {
+      /*
+      #swagger.path = '/system/boot-animation/boot-animation/test'
+      #swagger.tags = ['System'],
+      #swagger.description = "Play the boot animation for testing"
+      #swagger.responses[200] = { description: "Ok" }
+      #swagger.responses[404] = { description: "Playback failed due to animation missing" }
+      #swagger.responses[500] = { description: "An error occured" }
+      #swagger.responses[503] = { description: "Video playback service unavailable" }
+
+      #swagger.security = [
+        {"apiKeyAuth": []},
+        {"tokenAuth": []}
+      ]
+      */
+      try {
+        if (this.protogen.videoPlaybackManager == null) {
+          res.status(503).send({ message: "Video playback manager not enabled. Please update your config to enable it" });
+          return;
+        }
+
+        const status = this.protogen.bootAnimationManager.playBootAnimation(true);
+        if (!status) {
+          res.status(404).send({ message: "Could not start playback. Video file is probably missing" })
+          return;
+        }
+
+        res.json({});
+      } catch (err) {
+        this.handleError(err, req, res);
+      }
+    });
   }
 }
+
+const BootAnimationSchema = z.object({
+  showBootLog: z.boolean(),
+  playVideo: z.boolean(),
+  bootLogColor: z.string(), //TODO: validate hex color
+});
 
 const AudioDeviceSchema = z.object({
   deviceId: z.coerce.number().int(),
