@@ -8,6 +8,9 @@ import { ActionType } from "../actions/ActionType";
 import { FaceRendererId } from "../visor/rendering/renderers/special/face/VisorFaceRender";
 import { writeFile } from "fs/promises";
 import { execAsync } from "../utils/SystemUtils";
+import { HardwareType } from "../hardware/HardwareType";
+import { existsSync } from "fs";
+import { dirname } from "path";
 
 const TOPIC_STATUS = "protogen/gamepad/status";
 const TOPIC_BUTTON = "protogen/gamepad/button";
@@ -244,6 +247,11 @@ export class GamepadManager {
   }
 
   private async writeGamepadConfig(type: GamepadType): Promise<void> {
+    // Allow ignoring gamepad config on emulated hardware
+    if (this.protogen.config.hardware == HardwareType.EMULATED && !existsSync(dirname(GAMEPAD_CONFIG_PATH))) {
+      return;
+    }
+
     const config = { steam_controller: type === GamepadType.STEAM_CONTROLLER };
     await writeFile(GAMEPAD_CONFIG_PATH, JSON.stringify(config, null, 2), "utf-8");
     this.protogen.logger.info("GamepadManager", `Wrote gamepad config for type: ${type}`);
